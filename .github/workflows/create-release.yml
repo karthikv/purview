@@ -101,6 +101,12 @@ jobs:
       - name: Set npm auth token
         run: npm config set //us-npm.pkg.dev/orum-infra/npm-internal/:_authToken "$(gcloud auth print-access-token)"
 
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: bin/build
+
       - name: Publish
         run: npm publish
 
