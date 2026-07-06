@@ -1,0 +1,78 @@
+name: Create Release Branch
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (e.g. 1.2.3)"
+        required: true
+        type: string
+
+jobs:
+  create-release-branch:
+    name: Create release branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+
+    steps:
+      - name: Set version
+        id: meta
+        run: |
+          VERSION="$INPUT_VERSION"
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Invalid version '$VERSION'. Expected format: X.Y.Z"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: master
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Create release branch and bump version
+        run: |
+          git checkout -b "release/$VERSION"
+          npm version "$VERSION" --no-git-tag-version
+          FILES="package.json"
+          if [ -f package-lock.json ]; then
+            FILES="$FILES package-lock.json"
+          fi
+          git add $FILES
+          git commit -m "chore: release $VERSION"
+          git push origin "release/$VERSION"
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+
+      - name: Open PR to main
+        run: |
+          gh pr create \
+            --base master \
+            --head "release/$VERSION" \
+            --title "chore: release v$VERSION" \
+            --body "Automated release PR for v$VERSION."
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+
+      - name: Clean up release branch on failure
+        if: failure()
+        run: git push origin --delete "release/$VERSION" || true
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}

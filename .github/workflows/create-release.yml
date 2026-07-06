@@ -1,0 +1,115 @@
+name: Create Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (e.g. 1.2.3)"
+        required: true
+        type: string
+  pull_request:
+    types: [closed]
+    branches: [master]
+
+jobs:
+  create-release:
+    name: Create release and publish
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'release/'))
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - name: Set version
+        id: meta
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$INPUT_VERSION"
+            CHECKOUT_REF="master"
+            COMMIT=""
+          else
+            VERSION="${HEAD_REF#release/}"
+            CHECKOUT_REF="$MERGE_COMMIT_SHA"
+            COMMIT="$MERGE_COMMIT_SHA"
+          fi
+
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Invalid version '$VERSION'. Expected format: X.Y.Z"
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "checkout_ref=$CHECKOUT_REF" >> "$GITHUB_OUTPUT"
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          MERGE_COMMIT_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: ${{ steps.meta.outputs.checkout_ref }}
+
+      - name: Verify release version matches package.json
+        run: |
+          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+
+          if [ "$PACKAGE_VERSION" != "$VERSION" ]; then
+            echo "Version mismatch detected"
+            echo "workflow version: $VERSION"
+            echo "package.json version: $PACKAGE_VERSION"
+            exit 1
+          fi
+
+          echo "Version verified: $VERSION"
+
+      - name: Resolve tag commit
+        run: |
+          git fetch origin master
+          if [ -n "$COMMIT" ]; then
+            echo "TAG_COMMIT=$COMMIT" >> "$GITHUB_ENV"
+          else
+            echo "TAG_COMMIT=$(git rev-parse origin/master)" >> "$GITHUB_ENV"
+          fi
+        env:
+          COMMIT: ${{ steps.meta.outputs.commit }}
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      # Node 22.22.2 has a regression with npm's toolcache (10.9.7)
+      - name: Install npm@10.9.8 first to prevent regression
+        run: npm i -g npm@10.9.8
+
+      - name: Install npm@11.12
+        run: npm install -g npm@11.12
+
+      - name: Authenticate with Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: "projects/302732908993/locations/global/workloadIdentityPools/github-actions-pool/providers/github-actions-provider"
+          service_account: "gha-builder@orum-infra.iam.gserviceaccount.com"
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Set npm auth token
+        run: npm config set //us-npm.pkg.dev/orum-infra/npm-internal/:_authToken "$(gcloud auth print-access-token)"
+
+      - name: Publish
+        run: npm publish
+
+      - name: Create tag and GitHub Release
+        run: |
+          git tag "v$VERSION" "$TAG_COMMIT"
+          git push origin "v$VERSION"
+          gh release create "v$VERSION" \
+            --title "v$VERSION" \
+            --generate-notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
