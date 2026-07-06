@@ -9,6 +9,9 @@
     "type": "git",
     "url": "https://github.com/karthikv/purview"
   },
+  "publishConfig": {
+    "registry": "https://us-npm.pkg.dev/orum-infra/npm-internal/"
+  },
   "main": "dist/purview.js",
   "types": "dist/purview.d.ts",
   "files": [
