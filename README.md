@@ -16,7 +16,7 @@ events.
 Below is a snippet of an example; see [full example code here](#usage).
 
 ```tsx
-import Purview, { css } from "purview"
+import Purview, { css } from "@orum/purview"
 import { Sequelize, QueryTypes } from "sequelize"
 
 const db = new Sequelize("sqlite:purview.db")
@@ -77,7 +77,7 @@ class Counter extends Purview.Component<{}, { count: number }> {
 ## Installation
 1) Install with npm:
     ```bash
-    $ npm install purview
+    $ npm install @orum/purview
     ```
 1) Set your JSX transform to be `Purview.createElem`. For TypeScript, in your
 tsconfig.json, you can do this like so:
@@ -107,7 +107,7 @@ pointing to Purview's client-side JS file. If you'd like to enable Purview's
       a promise with HTML.
     - For (b), either serve the JavaScript in `Purview.scriptPath` directly (see
       example below) or, in an existing client-side codebase, `import
-      "purview/dist/browser"`.
+      "@orum/purview/dist/browser"`.
     - For (c), call `Purview.renderCSS(req)`, where `req` is the standard
       request object, of type `http.IncomingMessage`, from express or
       `http.createServer`. This returns a promise with HTML containing a style
@@ -131,7 +131,7 @@ call `server.listen()` instead of `app.listen()` to bind your server to a port.
 Below is a full working example:
 
 ```tsx
-import Purview, { css } from "purview"
+import Purview, { css } from "@orum/purview"
 import { Sequelize, QueryTypes, DataTypes } from "sequelize"
 import * as http from "http"
 import * as express from "express"

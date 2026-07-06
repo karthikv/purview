@@ -1,5 +1,5 @@
 {
-  "name": "purview",
+  "name": "@orum/purview",
   "version": "0.8.3",
   "description": "Server-side component framework",
   "author": "Karthik Viswanathan",
