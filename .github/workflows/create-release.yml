@@ -2,80 +2,48 @@ name: Create Release
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version to release (e.g. 1.2.3)"
-        required: true
-        type: string
-  pull_request:
-    types: [closed]
-    branches: [master]
 
 jobs:
   create-release:
     name: Create release and publish
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'release/'))
     permissions:
       contents: write
       id-token: write
 
     steps:
-      - name: Set version
-        id: meta
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            VERSION="$INPUT_VERSION"
-            CHECKOUT_REF="master"
-            COMMIT=""
-          else
-            VERSION="${HEAD_REF#release/}"
-            CHECKOUT_REF="$MERGE_COMMIT_SHA"
-            COMMIT="$MERGE_COMMIT_SHA"
-          fi
-
-          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "Invalid version '$VERSION'. Expected format: X.Y.Z"
-            exit 1
-          fi
-
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "checkout_ref=$CHECKOUT_REF" >> "$GITHUB_OUTPUT"
-          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          MERGE_COMMIT_SHA: ${{ github.event.pull_request.merge_commit_sha }}
-
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          ref: ${{ steps.meta.outputs.checkout_ref }}
+          ref: main
 
-      - name: Verify release version matches package.json
+      - name: Read version from package.json
         run: |
-          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+          VERSION="$(node -p "require('./package.json').version")"
 
-          if [ "$PACKAGE_VERSION" != "$VERSION" ]; then
-            echo "Version mismatch detected"
-            echo "workflow version: $VERSION"
-            echo "package.json version: $PACKAGE_VERSION"
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+            echo "Invalid version '$VERSION' in package.json. Expected semver, e.g. 1.4.5 or 1.4.5-beta.1"
             exit 1
           fi
 
-          echo "Version verified: $VERSION"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Resolve tag commit
-        run: |
-          git fetch origin master
-          if [ -n "$COMMIT" ]; then
-            echo "TAG_COMMIT=$COMMIT" >> "$GITHUB_ENV"
+          # npm refuses to move the "latest" dist-tag to a prerelease unless told
+          # to; publish prereleases under "next" instead.
+          if [[ "$VERSION" == *-* ]]; then
+            echo "NPM_TAG=next" >> "$GITHUB_ENV"
           else
-            echo "TAG_COMMIT=$(git rev-parse origin/master)" >> "$GITHUB_ENV"
+            echo "NPM_TAG=latest" >> "$GITHUB_ENV"
           fi
-        env:
-          COMMIT: ${{ steps.meta.outputs.commit }}
+
+          echo "Publishing $VERSION"
+
+      - name: Fail if tag already exists
+        run: |
+          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+            echo "Tag v$VERSION already exists. This version was already released."
+            exit 1
+          fi
 
       - name: Set up Node 22
         uses: actions/setup-node@v6
@@ -101,18 +69,14 @@ jobs:
       - name: Set npm auth token
         run: npm config set //us-npm.pkg.dev/orum-infra/npm-internal/:_authToken "$(gcloud auth print-access-token)"
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: bin/build
-
       - name: Publish
-        run: npm publish
+        run: npm publish --tag "$NPM_TAG"
 
+      # Tag the exact tree that was published (HEAD of the checkout above),
+      # not a re-resolved origin/main, so the tag and the tarball always match.
       - name: Create tag and GitHub Release
         run: |
-          git tag "v$VERSION" "$TAG_COMMIT"
+          git tag "v$VERSION"
           git push origin "v$VERSION"
           gh release create "v$VERSION" \
             --title "v$VERSION" \
